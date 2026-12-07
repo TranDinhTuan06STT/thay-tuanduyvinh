@@ -349,6 +349,20 @@
           </div>
         </div>
 
+        <!-- Google Sheets Live Sync Card -->
+        <div class="glass-card rounded-xl p-4">
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-xs font-extrabold uppercase tracking-wide text-[#b80000]">📊 Đồng bộ Google Sheets</div>
+            <button id="syncSheetBtn" type="button" class="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 transition">
+              🔄 Tải lại
+            </button>
+          </div>
+          <p id="sheetSyncStatus" class="mt-1 text-xs text-slate-600">Đang kết nối kho học liệu trực tuyến...</p>
+          <a href="https://docs.google.com/spreadsheets/d/13Ab4autERoaW6AlarpbYiUlnvOxhwydCeiRp164KnOE/edit" target="_blank" rel="noopener noreferrer" class="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 underline hover:text-emerald-900">
+            ✏️ Giáo viên mở bảng nhập bài mới →
+          </a>
+        </div>
+
         <!-- Scenery Control Card: Duy Vinh Background Toggle -->
         <div class="glass-card rounded-xl p-4">
           <div class="flex items-center justify-between gap-2">
@@ -474,6 +488,16 @@
         }
       ],
       'tin-11': [
+        {
+          id: 'tin11-padlet-13',
+          grade: 'Tin học 11/2',
+          title: 'Bài 13: Cơ sở dữ liệu quan hệ (Bài tập thực hành Padlet)',
+          tag: 'Bài tập Padlet',
+          summary: 'Học sinh lớp 11/2 truy cập bảng Padlet bên dưới để xem yêu cầu, nộp bài thiết kế bảng CSDL quan hệ và nhận nhận xét trực tiếp từ Thầy Tuấn.',
+          theory: '<p><strong>Hướng dẫn làm bài trên Padlet:</strong> Nhấn nút <em>Mở bài tập trên Padlet</em>, ghi rõ <strong>Họ tên + Lớp</strong> ở tiêu đề bài đăng, trình bày rõ tên bảng, các trường dữ liệu, khóa chính và khóa ngoại trước khi nộp.</p>',
+          link: 'https://padlet.com/trandinhtuanqn/bai-13-csdl-quan-he-tin-11-2-s025s437emnttzipgdsm',
+          linkLabel: '🔗 Mở bài tập trên Padlet'
+        },
         {
           id: 'tin11-1',
           grade: 'Tin học 11',
@@ -847,6 +871,11 @@
               <h3 class="mt-2 text-base font-extrabold text-slate-900">${item.title}</h3>
               <p class="mt-1 text-sm text-slate-600">${item.summary}</p>
               <div class="mt-3 flex flex-wrap gap-2">
+                ${item.link ? `
+                  <a href="${item.link}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 rounded-lg bg-[#b80000] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-red-800 transition shadow-sm">
+                    ${item.linkLabel || '🔗 Mở bài tập / Tài liệu'}
+                  </a>
+                ` : ''}
                 <button data-theory-id="${item.id}" data-subject-key="${key}" class="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 transition">
                   📖 Xem tóm tắt lý thuyết
                 </button>
@@ -1517,8 +1546,142 @@
       if (e.target === e.currentTarget) closeModal();
     });
 
-    // Khởi chạy trang chủ
+    // =====================================================
+    // ĐỒNG BỘ TỰ ĐỘNG TỪ GOOGLE SHEETS (TAB: BaiTap)
+    // =====================================================
+    const GOOGLE_SHEET_ID = '13Ab4autERoaW6AlarpbYiUlnvOxhwydCeiRp164KnOE';
+    const GOOGLE_SHEET_CSV_URL = `https://docs.google.com/spreadsheets/d/${GOOGLE_SHEET_ID}/gviz/tq?tqx=out:csv&sheet=BaiTap`;
+    const DEFAULT_LESSONS_BACKUP = JSON.parse(JSON.stringify(LESSONS_DATA));
+
+    function parseCSV(text) {
+      const rows = [];
+      let row = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i + 1];
+        if (inQuotes) {
+          if (ch === '"' && next === '"') {
+            cur += '"';
+            i++;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            cur += ch;
+          }
+        } else {
+          if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === ',') {
+            row.push(cur);
+            cur = '';
+          } else if (ch === '\n' || ch === '\r') {
+            if (ch === '\r' && next === '\n') i++;
+            row.push(cur);
+            if (row.some(c => c.trim() !== '')) rows.push(row);
+            row = [];
+            cur = '';
+          } else {
+            cur += ch;
+          }
+        }
+      }
+      if (cur.length > 0 || row.length > 0) {
+        row.push(cur);
+        if (row.some(c => c.trim() !== '')) rows.push(row);
+      }
+      return rows;
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function syncFromGoogleSheet(showNotify = false) {
+      const statusEl = document.getElementById('sheetSyncStatus');
+      if (statusEl) statusEl.textContent = '⏳ Đang tải dữ liệu mới từ Google Sheets...';
+      try {
+        const res = await fetch(GOOGLE_SHEET_CSV_URL + '&t=' + Date.now(), { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const csvText = await res.text();
+        const rows = parseCSV(csvText);
+        if (rows.length < 2) throw new Error('Bảng tính chưa có dữ liệu');
+
+        const headers = rows[0].map(h => h.trim().toLowerCase());
+        const idx = {
+          maMon: headers.findIndex(h => h.includes('mamon')),
+          lop: headers.findIndex(h => h.includes('lop')),
+          tieuDe: headers.findIndex(h => h.includes('tieude')),
+          nhan: headers.findIndex(h => h.includes('nhan')),
+          moTa: headers.findIndex(h => h.includes('mota')),
+          link: headers.findIndex(h => h.includes('link')),
+          tenNut: headers.findIndex(h => h.includes('tennut')),
+          lyThuyet: headers.findIndex(h => h.includes('lythuyet') || h.includes('ghichu'))
+        };
+
+        const sheetGrouped = { 'toan-thcs': [], 'toan-thpt': [], 'tin-10': [], 'tin-11': [], 'tin-12': [] };
+        let loadedCount = 0;
+
+        for (let r = 1; r < rows.length; r++) {
+          const cols = rows[r];
+          const maMon = (cols[idx.maMon >= 0 ? idx.maMon : 0] || '').trim().toLowerCase();
+          const tieuDe = (cols[idx.tieuDe >= 0 ? idx.tieuDe : 2] || '').trim();
+          if (!sheetGrouped[maMon] || !tieuDe) continue;
+
+          const lop = (cols[idx.lop >= 0 ? idx.lop : 1] || 'Chung').trim();
+          const nhan = (cols[idx.nhan >= 0 ? idx.nhan : 3] || 'Bài tập mới').trim();
+          const moTa = (cols[idx.moTa >= 0 ? idx.moTa : 4] || '').trim();
+          const linkRaw = (cols[idx.link >= 0 ? idx.link : 5] || '').trim();
+          const tenNut = (cols[idx.tenNut >= 0 ? idx.tenNut : 6] || '').trim();
+          const lyThuyet = (cols[idx.lyThuyet >= 0 ? idx.lyThuyet : 7] || '').trim();
+
+          sheetGrouped[maMon].push({
+            id: `sheet-${maMon}-${r}`,
+            grade: lop,
+            title: tieuDe,
+            tag: nhan,
+            summary: moTa || 'Bài tập cập nhật trực tiếp từ kho học liệu Google Sheets của Thầy Tuấn.',
+            theory: lyThuyet ? `<p>${escapeHtml(lyThuyet).replace(/\n/g, '<br>')}</p>` : '<p>Học sinh xem chi tiết yêu cầu trong đường link bài tập đính kèm.</p>',
+            link: /^https?:\/\//i.test(linkRaw) ? linkRaw : '',
+            linkLabel: tenNut || '🔗 Mở bài tập / Tài liệu'
+          });
+          loadedCount++;
+        }
+
+        // Gộp bài từ Google Sheets lên đầu mỗi môn (tránh trùng tiêu đề với dữ liệu mặc định)
+        Object.keys(sheetGrouped).forEach(key => {
+          const fromSheet = sheetGrouped[key];
+          const sheetTitles = new Set(fromSheet.map(item => item.title.toLowerCase()));
+          const fallbackRest = (DEFAULT_LESSONS_BACKUP[key] || []).filter(
+            item => !sheetTitles.has(item.title.toLowerCase())
+          );
+          LESSONS_DATA[key] = [...fromSheet, ...fallbackRest];
+        });
+
+        if (statusEl) {
+          statusEl.textContent = `✅ Đã đồng bộ ${loadedCount} bài từ Google Sheets.`;
+        }
+        renderMain();
+        if (showNotify) showToast(`Đã cập nhật ${loadedCount} bài tập từ Google Sheets!`);
+      } catch (err) {
+        if (statusEl) {
+          statusEl.textContent = '📦 Đang hiển thị học liệu tích hợp sẵn (tự động đồng bộ khi mở trên GitHub Pages).';
+        }
+        if (showNotify) showToast('Không thể tải Google Sheets ngay lúc này, đang dùng dữ liệu sẵn có.');
+      }
+    }
+
+    const syncBtn = document.getElementById('syncSheetBtn');
+    if (syncBtn) syncBtn.addEventListener('click', () => syncFromGoogleSheet(true));
+
+    // Khởi chạy trang chủ & tự động đồng bộ từ Google Sheets
     renderMain();
+    syncFromGoogleSheet(false);
   </script>
 </body>
 </html>
